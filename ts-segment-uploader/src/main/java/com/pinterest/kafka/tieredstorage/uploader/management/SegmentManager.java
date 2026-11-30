@@ -19,6 +19,7 @@ import static com.pinterest.kafka.tieredstorage.uploader.SegmentUploaderConfigur
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -227,6 +228,34 @@ public abstract class SegmentManager {
     public abstract void initialize();
 
     /**
+     * Report the remote storage retention that applies to the topic, so dashboards and alerts can use it in place of the
+     * Kafka retention. Leading partitions include topics that are not uploaded, so this only reports for topics that are.
+     *
+     * <p>Reporting is best-effort: a failure here is logged and must never stop the garbage collection cycle, since an
+     * exception escaping {@link #runGarbageCollection()} would also cancel all future scheduled cycles.</p>
+     *
+     * @param topic the topic
+     * @param retentionSeconds the effective remote storage retention for the topic, in seconds
+     */
+    private void reportRetention(String topic, int retentionSeconds) {
+        try {
+            if (!config.shouldWatchTopic(topic)) {
+                return;
+            }
+            MetricRegistryManager.getInstance(config.getMetricsConfiguration()).updateCounter(
+                    topic,
+                    null,
+                    UploaderMetrics.SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC,
+                    retentionSeconds,
+                    "cluster=" + environmentProvider.clusterId(),
+                    "broker=" + environmentProvider.brokerId()
+            );
+        } catch (Exception e) {
+            LOG.warn("Failed to report retention metric for topic=" + topic + ", skipping since it is best-effort", e);
+        }
+    }
+
+    /**
      * Run one garbage collection cycle across all leading partitions.
      *
      * <p>The GC process determines a cutoff timestamp from the configured retention,
@@ -238,10 +267,17 @@ public abstract class SegmentManager {
         long startTs = System.currentTimeMillis();
         Set<TopicPartition> leadingPartitions = leadershipWatcher.getLeadingPartitions();
         LOG.info(String.format("Starting garbage collection for %s partitions: %s", leadingPartitions.size(), leadingPartitions));
+        Set<String> topicsWithRetentionReported = new HashSet<>();
         for (TopicPartition leadingPartition: leadingPartitions) {
             long startTsForTopicPartition = System.currentTimeMillis();
             int retentionSeconds = config.getSegmentManagerGcRetentionSeconds(leadingPartition.topic());
             long cutoffTimestamp = System.currentTimeMillis() - Duration.ofSeconds(retentionSeconds).toMillis();
+
+            // Report the retention that applies to this topic, once per topic per cycle (it is a topic-level setting, and
+            // updateCounter is not atomic). This is done before any best-effort step below that may skip the partition.
+            if (topicsWithRetentionReported.add(leadingPartition.topic())) {
+                reportRetention(leadingPartition.topic(), retentionSeconds);
+            }
 
             LOG.info(String.format("Executing garbage collection for topicPartition=%s with retention=%ss and cutoffTimestamp=%s", leadingPartition, retentionSeconds, cutoffTimestamp));
 

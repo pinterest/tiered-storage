@@ -40,6 +40,11 @@ public class UploaderMetrics {
     public static final String SEGMENT_MANAGER_GC_SUCCESS_COUNT_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.success.count";
     public static final String SEGMENT_MANAGER_GC_DELETION_FAILURE_COUNT_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.deletion.failure.count";
     public static final String SEGMENT_MANAGER_GC_EXCEPTION_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.exception";
+    /**
+     * Effective remote-storage retention in seconds for a topic that is uploaded to tiered storage. Emitted once per topic per broker,
+     * tagged with cluster and broker. Topics excluded from tiered storage do not emit it.
+     */
+    public static final String SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.retention.seconds";
     public static final String SEGMENT_MANAGER_LOG_START_OFFSET_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.log.start.offset";
     public static final String METADATA_UPDATE_LOCK_ACQUISITION_FAILURE_METRIC = UPLOADER_METRIC_PREFIX + "." + "metadata.update.lock.acquisition.failure";
     public static final String METADATA_UPDATE_LATENCY_MS_METRIC = UPLOADER_METRIC_PREFIX + "." + "metadata.update.latency.ms";

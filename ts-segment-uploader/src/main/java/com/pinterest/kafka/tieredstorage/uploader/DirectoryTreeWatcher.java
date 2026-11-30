@@ -76,9 +76,6 @@ public class DirectoryTreeWatcher implements Runnable {
     private final ThreadLocal<WatermarkFileHandler> tempFileGenerator = ThreadLocal.withInitial(WatermarkFileHandler::new);
     private final ConcurrentHashMap<TopicPartition, String> latestUploadedOffset = new ConcurrentHashMap<>();
     private final S3FileDownloader s3FileDownloader;
-    private final Pattern SKIP_TOPICS_PATTERN = Pattern.compile(
-            "^__consumer_offsets$|^__transaction_state$|.+\\.changlog$|.+\\.repartition$"
-    );
     private final Pattern TOPIC_PARTITION_FILEPATH_PATTERN = Pattern.compile("(?<topic>[a-zA-Z0-9-_.]+)-(?<partition>[0-9]+)");
     private final ExecutorService s3UploadHandler;
     private final Map<Path, WatchKey> watchKeyMap = new HashMap<>();
@@ -924,7 +921,7 @@ public class DirectoryTreeWatcher implements Runnable {
 
         int tpSeparatorIndex = splits[0].lastIndexOf("-");
         String topic = splits[0].substring(0, tpSeparatorIndex);
-        if (SKIP_TOPICS_PATTERN.matcher(topic).matches()) {
+        if (config.isSkippedTopic(topic)) {
             LOG.debug(String.format("Skipping processing of %s because the topic %s is in skip list.", relativizedPath, topic));
             return false;
         }

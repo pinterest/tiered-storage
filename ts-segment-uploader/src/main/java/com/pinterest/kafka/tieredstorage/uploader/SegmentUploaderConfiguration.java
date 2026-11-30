@@ -33,6 +33,15 @@ public class SegmentUploaderConfiguration {
     private static final String TOPICS_EXCLUDE_PREFIX = KAFKA_PREFIX + "." + "topics.exclude";
 
     /**
+     * Topics that are never uploaded, regardless of the include and exclude regexes above (Kafka internal topics and
+     * stream-processing internal topics). This is the single definition of that skip list, shared by
+     * {@link #shouldWatchTopic(String)} and the watcher.
+     */
+    private static final Pattern SKIP_TOPICS_PATTERN = Pattern.compile(
+            "^__consumer_offsets$|^__transaction_state$|.+\\.changlog$|.+\\.repartition$"
+    );
+
+    /**
      * Class name for {@link com.pinterest.kafka.tieredstorage.common.discovery.StorageServiceEndpointProvider}
      * implementation to use. This class is used to discover the storage service endpoints for the uploader.
      */
@@ -135,12 +144,27 @@ public class SegmentUploaderConfiguration {
     }
 
     /**
-     * Check if we should watch the topic. If the topic is in the exclude list, we should not watch it. If the topic is in the include list, we should watch it as long as it does
+     * Check if the topic is on the built-in skip list (Kafka internal topics and stream-processing internal topics),
+     * which are never uploaded regardless of the include and exclude regexes.
+     * @param topicName
+     * @return true if the topic is on the skip list
+     */
+    public boolean isSkippedTopic(String topicName) {
+        return SKIP_TOPICS_PATTERN.matcher(topicName).matches();
+    }
+
+    /**
+     * Check if we should watch the topic. A topic on the built-in skip list (see {@link #isSkippedTopic(String)}) is never watched.
+     * Otherwise, if the topic is in the exclude list, we should not watch it. If the topic is in the include list, we should watch it as long as it does
      * not match a regex provided in the exclude list. In other words, the exclude regexes take precedence over the include regexes.
      * @param topicName
      * @return
      */
     public boolean shouldWatchTopic(String topicName) {
+        // topics on the skip list are never uploaded, whatever the include and exclude regexes say
+        if (isSkippedTopic(topicName)) {
+            return false;
+        }
         // prioritize exclusions
         if (excludeTopicsCache.contains(topicName)) {
             LOG.debug(String.format("Cache hit for excludeTopicsCache: %s", topicName));

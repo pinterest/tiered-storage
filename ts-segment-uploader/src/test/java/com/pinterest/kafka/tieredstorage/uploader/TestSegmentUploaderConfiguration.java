@@ -67,6 +67,24 @@ public class TestSegmentUploaderConfiguration {
         assertTrue(testSpecificExcludeConfiguration.shouldWatchTopic("test_topic_3"));
     }
 
+    /**
+     * Topics on the built-in skip list are never watched, even when the include regexes match everything. Also check the
+     * near misses, so the skip list stays anchored to exactly the intended topic names.
+     * @throws IOException
+     */
+    @Test
+    void testSkippedTopicsAreNeverWatched() throws IOException {
+        SegmentUploaderConfiguration allInclude = getSegmentUploaderConfiguration("test-cluster-all-include");
+        for (String skipped : new String[]{"__consumer_offsets", "__transaction_state", "orders.changlog", "orders.repartition"}) {
+            assertTrue(allInclude.isSkippedTopic(skipped), skipped);
+            assertFalse(allInclude.shouldWatchTopic(skipped), skipped);
+        }
+        for (String notSkipped : new String[]{"__consumer_offsets_copy", "my__consumer_offsets", "orders_changlog", "orders.repartition.v2", "repartition", "orders"}) {
+            assertFalse(allInclude.isSkippedTopic(notSkipped), notSkipped);
+            assertTrue(allInclude.shouldWatchTopic(notSkipped), notSkipped);
+        }
+    }
+
     @Test
     void testSegmentManagerConfigurations() throws IOException {
         SegmentUploaderConfiguration config = getSegmentUploaderConfiguration("test-cluster-base");
