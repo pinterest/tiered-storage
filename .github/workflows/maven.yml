@@ -12,5 +12,9 @@ jobs:
         uses: actions/setup-java@v1
         with:
           java-version: 11
+      # Temporary: confirm whether the runner's Docker engine is too new for Testcontainers 1.16.2.
+      # Remove once the Docker test failures are resolved.
+      - name: Show Docker version
+        run: docker version && docker info
       - name: Build with Maven
         run: mvn -B package --file pom.xml -Dgpg.skip
