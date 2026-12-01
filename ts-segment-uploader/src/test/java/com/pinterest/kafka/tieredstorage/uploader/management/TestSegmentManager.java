@@ -7,14 +7,17 @@ import com.pinterest.kafka.tieredstorage.common.discovery.s3.MockS3StorageServic
 import com.pinterest.kafka.tieredstorage.common.metadata.TimeIndex;
 import com.pinterest.kafka.tieredstorage.common.metadata.TopicPartitionMetadata;
 import com.pinterest.kafka.tieredstorage.common.metadata.TopicPartitionMetadataUtil;
+import com.pinterest.kafka.tieredstorage.common.metrics.MetricRegistryManager;
 import com.pinterest.kafka.tieredstorage.uploader.KafkaEnvironmentProvider;
 import com.pinterest.kafka.tieredstorage.uploader.SegmentUploaderConfiguration;
 import com.pinterest.kafka.tieredstorage.uploader.TestBase;
+import com.pinterest.kafka.tieredstorage.uploader.UploaderMetrics;
 import com.pinterest.kafka.tieredstorage.uploader.leadership.LeadershipWatcher;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.io.File;
@@ -36,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
 
 public class TestSegmentManager {
@@ -263,6 +268,86 @@ public class TestSegmentManager {
         assertEquals(initialFileCount, finalFileCount);
 
         assertFalse(TopicPartitionMetadataUtil.isLocked(tp));
+    }
+
+    /**
+     * Test that a failure while reporting the retention metric does not stop garbage collection. An exception escaping
+     * {@link SegmentManager#runGarbageCollection()} would also cancel all future scheduled cycles.
+     * @throws IOException
+     */
+    @Test
+    void testRetentionReportingFailureDoesNotStopGc() throws IOException {
+        LeadershipWatcher leadershipWatcher = Mockito.mock(LeadershipWatcher.class);
+        TopicPartition tp = new TopicPartition(TEST_TOPIC_A, 0);
+        when(leadershipWatcher.getLeadingPartitions()).thenReturn(Collections.singleton(tp));
+
+        // the retention reporting path starts by asking whether the topic is uploaded; make that fail
+        SegmentUploaderConfiguration config = Mockito.spy(getSegmentUploaderConfiguration(TEST_CLUSTER));
+        Mockito.doThrow(new RuntimeException("simulated reporting failure")).when(config).shouldWatchTopic(Mockito.anyString());
+
+        mockManager = new MockSegmentManager(config, environmentProvider, endpointProvider, leadershipWatcher);
+        Files.createDirectories(Paths.get(DIRECTORY.getPath(), tp.toString()));
+
+        TopicPartitionMetadata metadata = new TopicPartitionMetadata(tp);   // retention is 3600 seconds (1 hour)
+        TimeIndex timeIndex = new TimeIndex(TimeIndex.TimeIndexType.TOPIC_PARTITION);
+        timeIndex.insertEntry(new TimeIndex.TimeIndexEntry(System.currentTimeMillis() - 7200 * 1000, 100, 0L));   // 2 hours ago (expired)
+        timeIndex.insertEntry(new TimeIndex.TimeIndexEntry(System.currentTimeMillis() - 5400 * 1000, 100, 100L)); // 1.5 hours ago (expired)
+        timeIndex.insertEntry(new TimeIndex.TimeIndexEntry(System.currentTimeMillis() - 1800 * 1000, 100, 200L)); // 0.5 hours ago (not expired)
+        metadata.updateMetadata(TopicPartitionMetadata.TIMEINDEX_KEY, timeIndex);
+        mockManager.writeMetadataToStorage(metadata);
+
+        for (long offset : Set.of(0L, 100L, 200L)) {
+            for (SegmentUtils.SegmentFileType type : new SegmentUtils.SegmentFileType[]{SegmentUtils.SegmentFileType.LOG, SegmentUtils.SegmentFileType.TIMEINDEX, SegmentUtils.SegmentFileType.INDEX}) {
+                Files.write(Paths.get(DIRECTORY.getPath(), tp.toString(), String.format("%020d", offset) + SegmentUtils.getFileTypeSuffix(type)), "".getBytes(StandardCharsets.UTF_8));
+            }
+        }
+
+        mockManager.runGarbageCollection();   // must not throw
+
+        Mockito.verify(config).shouldWatchTopic(TEST_TOPIC_A);   // the failing path was actually taken
+        // expired segments were still deleted, and the unexpired one kept
+        Set<String> remaining = new HashSet<>();
+        for (File file : Paths.get(DIRECTORY.getPath(), tp.toString()).toFile().listFiles()) {
+            remaining.add(file.getName());
+        }
+        assertFalse(remaining.contains(String.format("%020d", 0L) + SegmentUtils.getFileTypeSuffix(SegmentUtils.SegmentFileType.LOG)));
+        assertFalse(remaining.contains(String.format("%020d", 100L) + SegmentUtils.getFileTypeSuffix(SegmentUtils.SegmentFileType.LOG)));
+        assertTrue(remaining.contains(String.format("%020d", 200L) + SegmentUtils.getFileTypeSuffix(SegmentUtils.SegmentFileType.LOG)));
+        assertFalse(TopicPartitionMetadataUtil.isLocked(tp));
+    }
+
+    /**
+     * Test that the retention metric is reported once per topic per cycle, however many of the topic's partitions are led,
+     * and that each report carries the topic's effective retention in seconds and the cluster and broker tags.
+     * @throws IOException
+     */
+    @Test
+    void testRetentionIsReportedOncePerTopicPerCycle() throws IOException {
+        LeadershipWatcher leadershipWatcher = Mockito.mock(LeadershipWatcher.class);
+        String otherTopic = "test_topic_b";
+        Set<TopicPartition> partitions = Set.of(
+                new TopicPartition(TEST_TOPIC_A, 0), new TopicPartition(TEST_TOPIC_A, 1), new TopicPartition(TEST_TOPIC_A, 2),
+                new TopicPartition(otherTopic, 0));
+        when(leadershipWatcher.getLeadingPartitions()).thenReturn(partitions);
+
+        SegmentUploaderConfiguration config = getSegmentUploaderConfiguration(TEST_CLUSTER);
+        mockManager = new MockSegmentManager(config, environmentProvider, endpointProvider, leadershipWatcher);
+
+        // The metrics reporter is a no-op in tests, so capture the calls made to the metric registry manager instead.
+        MetricRegistryManager metricRegistryManager = Mockito.mock(MetricRegistryManager.class);
+        try (MockedStatic<MetricRegistryManager> mockedRegistry = Mockito.mockStatic(MetricRegistryManager.class)) {
+            mockedRegistry.when(() -> MetricRegistryManager.getInstance(Mockito.any())).thenReturn(metricRegistryManager);
+
+            mockManager.runGarbageCollection();
+        }
+
+        // retention comes from the per-topic settings in the test configuration: 3600s for test_topic_a, 43200s for test_topic_b
+        String clusterTag = "cluster=" + environmentProvider.clusterId();
+        String brokerTag = "broker=" + environmentProvider.brokerId();
+        Mockito.verify(metricRegistryManager, Mockito.times(1)).updateCounter(
+                eq(TEST_TOPIC_A), isNull(), eq(UploaderMetrics.SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC), eq(3600L), eq(clusterTag), eq(brokerTag));
+        Mockito.verify(metricRegistryManager, Mockito.times(1)).updateCounter(
+                eq(otherTopic), isNull(), eq(UploaderMetrics.SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC), eq(43200L), eq(clusterTag), eq(brokerTag));
     }
 
     private static class MockSegmentManager extends SegmentManager {
