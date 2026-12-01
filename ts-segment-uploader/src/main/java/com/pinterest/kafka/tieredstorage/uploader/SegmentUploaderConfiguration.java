@@ -36,6 +36,12 @@ public class SegmentUploaderConfiguration {
      * Topics that are never uploaded, regardless of the include and exclude regexes above (Kafka internal topics and
      * stream-processing internal topics). This is the single definition of that skip list, shared by
      * {@link #shouldWatchTopic(String)} and the watcher.
+     *
+     * <p>The stream-processing entries are carried over unchanged from the watcher's previous definition, so that sharing
+     * the definition does not change which topics are uploaded. Note that Kafka Streams names its internal topics with a
+     * hyphen ("&lt;application.id&gt;-&lt;store&gt;-changelog" and "&lt;application.id&gt;-&lt;name&gt;-repartition"), so the
+     * dot-delimited "changlog" and "repartition" entries below do not match those names. Correcting them would change which
+     * topics are uploaded and should be done as a separate, deliberate change.</p>
      */
     private static final Pattern SKIP_TOPICS_PATTERN = Pattern.compile(
             "^__consumer_offsets$|^__transaction_state$|.+\\.changlog$|.+\\.repartition$"

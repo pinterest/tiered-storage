@@ -229,7 +229,8 @@ public abstract class SegmentManager {
 
     /**
      * Report the remote storage retention that applies to the topic, so dashboards and alerts can use it in place of the
-     * Kafka retention. Leading partitions include topics that are not uploaded, so this only reports for topics that are.
+     * Kafka retention. Some leading partitions belong to topics that are not uploaded to tiered storage, so retention is
+     * only reported for topics that are.
      *
      * <p>Reporting is best-effort: a failure here is logged and must never stop the garbage collection cycle, since an
      * exception escaping {@link #runGarbageCollection()} would also cancel all future scheduled cycles.</p>

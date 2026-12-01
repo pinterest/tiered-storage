@@ -69,7 +69,9 @@ public class TestSegmentUploaderConfiguration {
 
     /**
      * Topics on the built-in skip list are never watched, even when the include regexes match everything. Also check the
-     * near misses, so the skip list stays anchored to exactly the intended topic names.
+     * near misses, so the skip list stays anchored to exactly the names it currently defines. This pins the current
+     * definition, including the dot-delimited stream-processing entries carried over from the watcher; see the note on the
+     * pattern in {@link SegmentUploaderConfiguration}.
      * @throws IOException
      */
     @Test

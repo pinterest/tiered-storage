@@ -7,14 +7,17 @@ import com.pinterest.kafka.tieredstorage.common.discovery.s3.MockS3StorageServic
 import com.pinterest.kafka.tieredstorage.common.metadata.TimeIndex;
 import com.pinterest.kafka.tieredstorage.common.metadata.TopicPartitionMetadata;
 import com.pinterest.kafka.tieredstorage.common.metadata.TopicPartitionMetadataUtil;
+import com.pinterest.kafka.tieredstorage.common.metrics.MetricRegistryManager;
 import com.pinterest.kafka.tieredstorage.uploader.KafkaEnvironmentProvider;
 import com.pinterest.kafka.tieredstorage.uploader.SegmentUploaderConfiguration;
 import com.pinterest.kafka.tieredstorage.uploader.TestBase;
+import com.pinterest.kafka.tieredstorage.uploader.UploaderMetrics;
 import com.pinterest.kafka.tieredstorage.uploader.leadership.LeadershipWatcher;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.io.File;
@@ -36,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
 
 public class TestSegmentManager {
@@ -312,7 +317,8 @@ public class TestSegmentManager {
     }
 
     /**
-     * Test that the retention is reported once per topic per cycle, however many of the topic's partitions are led.
+     * Test that the retention metric is reported once per topic per cycle, however many of the topic's partitions are led,
+     * and that each report carries the topic's effective retention in seconds and the cluster and broker tags.
      * @throws IOException
      */
     @Test
@@ -324,13 +330,24 @@ public class TestSegmentManager {
                 new TopicPartition(otherTopic, 0));
         when(leadershipWatcher.getLeadingPartitions()).thenReturn(partitions);
 
-        SegmentUploaderConfiguration config = Mockito.spy(getSegmentUploaderConfiguration(TEST_CLUSTER));
+        SegmentUploaderConfiguration config = getSegmentUploaderConfiguration(TEST_CLUSTER);
         mockManager = new MockSegmentManager(config, environmentProvider, endpointProvider, leadershipWatcher);
 
-        mockManager.runGarbageCollection();
+        // The metrics reporter is a no-op in tests, so capture the calls made to the metric registry manager instead.
+        MetricRegistryManager metricRegistryManager = Mockito.mock(MetricRegistryManager.class);
+        try (MockedStatic<MetricRegistryManager> mockedRegistry = Mockito.mockStatic(MetricRegistryManager.class)) {
+            mockedRegistry.when(() -> MetricRegistryManager.getInstance(Mockito.any())).thenReturn(metricRegistryManager);
 
-        Mockito.verify(config, Mockito.times(1)).shouldWatchTopic(TEST_TOPIC_A);
-        Mockito.verify(config, Mockito.times(1)).shouldWatchTopic(otherTopic);
+            mockManager.runGarbageCollection();
+        }
+
+        // retention comes from the per-topic settings in the test configuration: 3600s for test_topic_a, 43200s for test_topic_b
+        String clusterTag = "cluster=" + environmentProvider.clusterId();
+        String brokerTag = "broker=" + environmentProvider.brokerId();
+        Mockito.verify(metricRegistryManager, Mockito.times(1)).updateCounter(
+                eq(TEST_TOPIC_A), isNull(), eq(UploaderMetrics.SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC), eq(3600L), eq(clusterTag), eq(brokerTag));
+        Mockito.verify(metricRegistryManager, Mockito.times(1)).updateCounter(
+                eq(otherTopic), isNull(), eq(UploaderMetrics.SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC), eq(43200L), eq(clusterTag), eq(brokerTag));
     }
 
     private static class MockSegmentManager extends SegmentManager {

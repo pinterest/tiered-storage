@@ -41,8 +41,11 @@ public class UploaderMetrics {
     public static final String SEGMENT_MANAGER_GC_DELETION_FAILURE_COUNT_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.deletion.failure.count";
     public static final String SEGMENT_MANAGER_GC_EXCEPTION_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.exception";
     /**
-     * Effective remote-storage retention in seconds for a topic that is uploaded to tiered storage. Emitted once per topic per broker,
-     * tagged with cluster and broker. Topics excluded from tiered storage do not emit it.
+     * Effective remote-storage retention in seconds for a topic that is uploaded to tiered storage. Reported on every garbage
+     * collection cycle, once per topic per broker, tagged with cluster and broker. Topics excluded from tiered storage do not
+     * report it. It is an absolute value rather than a running total: it is written with
+     * {@link com.pinterest.kafka.tieredstorage.common.metrics.MetricRegistryManager#updateCounter}, which replaces the counter's
+     * value instead of adding to it, so it can be read directly as the retention in seconds.
      */
     public static final String SEGMENT_MANAGER_GC_RETENTION_SECONDS_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.gc.retention.seconds";
     public static final String SEGMENT_MANAGER_LOG_START_OFFSET_METRIC = UPLOADER_METRIC_PREFIX + "." + "segment.manager.log.start.offset";
